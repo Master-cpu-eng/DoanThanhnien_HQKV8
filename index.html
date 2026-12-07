@@ -592,8 +592,9 @@ html[data-theme="dark"] .tabbar{box-shadow:0 -6px 20px rgba(0,0,0,.4)}
 html[data-theme="dark"] .rk.top{color:#3A2A00}
 .tgt.tgt-under .name{color:var(--red-text)}
 </style>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<!-- SheetJS 0.20.3 (bản 0.18.5 có lỗ hổng CVE-2023-30533, CVE-2024-22363); integrity khóa đúng nội dung thư viện -->
+<script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" integrity="sha384-EnyY0/GSHQGSxSgMwaIPzSESbqoOLSexfnSMN2AP+39Ckmn92stwABZynq1JyzdT" crossorigin="anonymous"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js" integrity="sha384-bs/nf9FbdNouRbMiFcrcZfLXYPKiPaGVGplVbv7dLGECccEXDW+S3zjqSKR5ZEaD" crossorigin="anonymous"></script>
 </head>
 <body>
 
@@ -747,7 +748,8 @@ html[data-theme="dark"] .rk.top{color:#3A2A00}
 <div id="modalRoot"></div>
 <div id="toast" class="toast"></div>
 
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<!-- Supabase không dùng (đang chạy Google Sheets): bỏ thư viện tải từ ngoài cho nhẹ và an toàn.
+     Nếu sau này dùng Supabase, thêm lại thẻ script supabase-js có ghim phiên bản. -->
 <script>
 /* ============================================================
    CẤU HÌNH — chọn 1 trong các cách lưu dữ liệu:
@@ -993,7 +995,7 @@ const LocalStore = {
 
 const CloudStore = {
   cloud:true, user:null, sb:null,
-  init(){this.sb=supabase.createClient(CONFIG.SUPABASE_URL,CONFIG.SUPABASE_ANON_KEY);},
+  init(){if(typeof supabase==="undefined") throw new Error("Chưa nạp thư viện Supabase.");this.sb=supabase.createClient(CONFIG.SUPABASE_URL,CONFIG.SUPABASE_ANON_KEY);},
   async login(email,p){
     const {data,error}=await this.sb.auth.signInWithPassword({email:email.trim(),password:p});
     if(error) throw new Error("Sai email hoặc mật khẩu.");
