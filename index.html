@@ -937,7 +937,7 @@ const LocalStore = {
   async resetPassword(user){
     const list=this._accts()||DEMO_ACCOUNTS.slice();
     const a=list.find(x=>x.user===user); if(!a) throw new Error("Không tìm thấy tài khoản.");
-    a.pass="123456"; a.must_change=true; this._saveAccts(list);
+    const temp=randomTempPw(); a.pass=temp; a.must_change=true; this._saveAccts(list); return temp;
   },
   async listAccounts(){const list=this._accts()||DEMO_ACCOUNTS.slice();return list.map(a=>({user:a.user,role:a.role,don_vi:a.don_vi,name:a.name,must_change:!!a.must_change}));},
   async addAccount(rec){
@@ -947,8 +947,11 @@ const LocalStore = {
     if(!/^[a-z0-9_.]{3,20}$/.test(user)) throw new Error("Tên đăng nhập 3–20 ký tự, chỉ gồm chữ thường không dấu, số, dấu chấm hoặc gạch dưới.");
     if(!dv) throw new Error("Chưa nhập tên đơn vị / chi đoàn.");
     if(list.find(x=>x.user===user)) throw new Error("Tên đăng nhập đã tồn tại: "+user);
-    const out={user,pass:String(rec.pass||"").trim()||"123456",role:"unit",don_vi:dv,name:String(rec.name||"").trim()||dv,must_change:true};
-    list.push(out); this._saveAccts(list); return {user:out.user,role:out.role,don_vi:out.don_vi,name:out.name,must_change:true};
+    const role=rec.role==="viewer"?"viewer":"unit";
+    let pw=String(rec.pass||"").trim(); if(pw&&pw.length<6) throw new Error("Mật khẩu khởi tạo phải có ít nhất 6 ký tự (hoặc để trống để máy tự tạo).");
+    if(!pw||pw==="123456") pw=randomTempPw();
+    const out={user,pass:pw,role,don_vi:role==="viewer"?ADMIN_UNIT:dv,name:String(rec.name||"").trim()||dv,must_change:true};
+    list.push(out); this._saveAccts(list); return {user:out.user,role:out.role,don_vi:out.don_vi,name:out.name,must_change:true,temp:pw};
   },
   async updateAccount(user,rec){
     const list=this._accts()||DEMO_ACCOUNTS.map(a=>Object.assign({},a));
@@ -1112,9 +1115,9 @@ const SheetsStore = {
   async update(o){ await this._call("update",{rec:o}); return o; },
   async remove(id){ await this._call("remove",{id}); },
   async changePassword(oldPass,newPass){ const d=await this._call("changePassword",{oldPass,newPass}); if(d&&d.token) this.token=d.token; this.user.must_change=false; _saveSession(); },
-  async resetPassword(user){ await this._call("resetPassword",{user}); },
+  async resetPassword(user){ const d=await this._call("resetPassword",{user}); return (d&&d.temp)||""; },
   async listAccounts(){ const d=await this._call("listAccounts"); return d.rows||[]; },
-  async addAccount(rec){ const d=await this._call("addAccount",{rec}); return d.rec||rec; },
+  async addAccount(rec){ const d=await this._call("addAccount",{rec}); return Object.assign({},d.rec||rec,{temp:d.temp||""}); },
   async updateAccount(user,rec){ const d=await this._call("updateAccount",{user,rec}); return d.rec||{user}; },
   async listProfiles(){ const d=await this._call("listProfiles"); return d.rows||[]; },
   async saveProfile(rec){ const d=await this._call("saveProfile",{rec}); return d.rec||rec; },
@@ -3847,7 +3850,7 @@ function viewHuongDan(){
 function viewTaiKhoan(){
   const box=el("div");
   const head=el("div","pagehead");
-  head.innerHTML=`<div><h2>Quản trị tài khoản</h2><p>Thêm tài khoản cho các chi đoàn, sửa tên đăng nhập, hoặc đặt lại mật khẩu về <b>123456</b>. Sau khi đặt lại/khởi tạo, chi đoàn bắt buộc đổi mật khẩu ngay lần đăng nhập đầu.</p></div>`;
+  head.innerHTML=`<div><h2>Quản trị tài khoản</h2><p>Thêm tài khoản chi đoàn hoặc tài khoản <b>Khách (chỉ xem)</b>, sửa tên đăng nhập, hoặc đặt lại mật khẩu. Máy tạo <b>mật khẩu tạm ngẫu nhiên</b> để bạn chuyển cho người dùng; họ bắt buộc đổi mật khẩu ngay lần đăng nhập đầu.</p></div>`;
   const addBtn=el("button","btn btn-primary",IC.add+"Thêm tài khoản");
   addBtn.onclick=()=>openAccountForm("add",null);
   const acts=el("div");acts.style.cssText="display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:flex-end;flex:0 0 auto";acts.appendChild(addBtn);
@@ -3878,10 +3881,10 @@ function viewTaiKhoan(){
     if(!isAdm){
       const eb=el("button","iconbtn");eb.innerHTML=IC.edit+"Sửa";eb.title="Sửa đơn vị / tên đăng nhập / tên hiển thị";
       eb.onclick=()=>openAccountForm("edit",acc);
-      const rb=el("button","iconbtn");rb.innerHTML=RIC.reset+"Đặt lại mật khẩu → 123456";
+      const rb=el("button","iconbtn");rb.innerHTML=RIC.reset+"Đặt lại mật khẩu";
       rb.onclick=async()=>{
-        if(!confirm(`Đặt lại mật khẩu của "${acc.don_vi}" (${acc.user}) về 123456?\nChi đoàn sẽ phải đổi mật khẩu ngay lần đăng nhập kế tiếp.`))return;
-        try{await Store.resetPassword(acc.user);toast("Đã đặt lại mật khẩu về 123456.","ok");}
+        if(!confirm(`Đặt lại mật khẩu của "${acc.name||acc.don_vi}" (${acc.user})?\nMáy sẽ tạo mật khẩu tạm ngẫu nhiên; phiên đang đăng nhập của tài khoản này bị đăng xuất, và người dùng phải đổi mật khẩu ngay lần đăng nhập kế tiếp.`))return;
+        try{const temp=await Store.resetPassword(acc.user); if(temp) showTempPw(acc.user,temp,"Đã đặt lại mật khẩu"); else toast("Đã đặt lại mật khẩu.","ok");}
         catch(e){toast("Không đặt lại được: "+e.message,"bad");}
       };
       act.appendChild(eb);act.appendChild(rb);
@@ -3903,14 +3906,15 @@ function openAccountForm(mode, acc){
      + `<option value="__custom" ${(!known)?"selected":""}>➕ Nhập đơn vị mới…</option>`;
   const root=$("#modalRoot");
   root.innerHTML=`<div class="modal-bg"><div class="modal" style="max-width:520px">
-    <div class="modal-head"><span>${isEdit?"Sửa tài khoản chi đoàn":"Thêm tài khoản chi đoàn"}</span><button class="x" id="ac_close">×</button></div>
+    <div class="modal-head"><span>${isEdit?"Sửa tài khoản":"Thêm tài khoản"}</span><button class="x" id="ac_close">×</button></div>
     <div class="form-grid" style="grid-template-columns:1fr">
       <div id="ac_err" class="err hidden full"></div>
-      <div class="full"><label>Đơn vị / Chi đoàn</label><select id="ac_dv">${unitOptions}</select></div>
+      ${isEdit?"":`<div class="full"><label>Loại tài khoản</label><select id="ac_role"><option value="unit">Chi đoàn (nhập liệu đơn vị mình)</option><option value="viewer">Khách · chỉ xem toàn Chi cục (ẩn thông tin riêng tư)</option></select></div>`}
+      <div class="full" id="ac_dv_wrap" style="display:${isEdit&&o.role==="viewer"?"none":"block"}"><label>Đơn vị / Chi đoàn</label><select id="ac_dv">${unitOptions}</select></div>
       <div class="full" id="ac_dvcustom_wrap" style="display:${(!known)?"block":"none"}"><label>Tên đơn vị mới</label><input id="ac_dvcustom" value="${(!known)?esc(curDV):""}" placeholder="VD: Chi đoàn số 3"></div>
       <div class="full"><label>Tài khoản đăng nhập</label><input id="ac_user" value="${esc(o.user||"")}" placeholder="vd: chidoan3" autocomplete="off" autocapitalize="none"><div class="hint">3–20 ký tự: chữ thường không dấu, số, dấu chấm hoặc gạch dưới.</div></div>
       <div class="full"><label>Tên hiển thị</label><input id="ac_name" value="${esc(o.name||"")}" placeholder="vd: Chi đoàn số 3"></div>
-      ${isEdit?"":`<div class="full"><label>Mật khẩu khởi tạo</label><input id="ac_pass" value="123456"><div class="hint">Chi đoàn bắt buộc đổi mật khẩu ở lần đăng nhập đầu.</div></div>`}
+      ${isEdit?"":`<div class="full"><label>Mật khẩu khởi tạo</label><input id="ac_pass" value="" placeholder="Để trống: máy tự tạo mật khẩu ngẫu nhiên" autocomplete="off"><div class="hint">Ít nhất 6 ký tự, không dùng 123456. Người dùng bắt buộc đổi mật khẩu ở lần đăng nhập đầu.</div></div>`}
     </div>
     <div class="modal-foot"><button class="btn btn-ghost" id="ac_cancel">Hủy</button><button class="btn btn-primary" id="ac_save">${isEdit?"Lưu thay đổi":"Thêm tài khoản"}</button></div>
   </div></div>`;
@@ -3919,26 +3923,51 @@ function openAccountForm(mode, acc){
   const showErr=m=>{const e=$("#ac_err");e.textContent=m;e.classList.remove("hidden");};
   const dvSel=$("#ac_dv");
   dvSel.onchange=()=>{ $("#ac_dvcustom_wrap").style.display = dvSel.value==="__custom"?"block":"none"; };
+  const roleSel=$("#ac_role");
+  if(roleSel) roleSel.onchange=()=>{ const v=roleSel.value==="viewer"; $("#ac_dv_wrap").style.display=v?"none":"block"; $("#ac_dvcustom_wrap").style.display=(!v&&dvSel.value==="__custom")?"block":"none"; if(v&&!$("#ac_name").value) $("#ac_name").value="Khách (chỉ xem)"; };
   $("#ac_save").onclick=async()=>{
     $("#ac_err").classList.add("hidden");
     const g=id=>{const e=$("#"+id);return e?e.value.trim():"";};
-    const dv = dvSel.value==="__custom" ? g("ac_dvcustom") : dvSel.value;
+    const role = roleSel ? roleSel.value : (o.role||"unit");
+    const dv = role==="viewer" ? ADMIN_UNIT : (dvSel.value==="__custom" ? g("ac_dvcustom") : dvSel.value);
     const user=g("ac_user").toLowerCase(), name=g("ac_name");
     if(!dv){showErr("Vui lòng chọn hoặc nhập tên đơn vị.");return;}
     if(!user){showErr("Vui lòng nhập tên tài khoản đăng nhập.");return;}
     if(!/^[a-z0-9_.]{3,20}$/.test(user)){showErr("Tên đăng nhập 3–20 ký tự, chỉ gồm chữ thường không dấu, số, dấu chấm hoặc gạch dưới.");return;}
     try{
       $("#ac_save").disabled=true;$("#ac_save").textContent="Đang lưu…";
-      if(isEdit) await Store.updateAccount(o.user,{user,name:name||dv,don_vi:dv});
-      else       await Store.addAccount({user,name:name||dv,don_vi:dv,pass:g("ac_pass")});
+      const pw=g("ac_pass");
+      if(!isEdit && pw && (pw.length<6 || pw==="123456")){ showErr("Mật khẩu khởi tạo phải có ít nhất 6 ký tự và không dùng 123456 (hoặc để trống để máy tự tạo)."); $("#ac_save").disabled=false; $("#ac_save").textContent="Thêm tài khoản"; return; }
+      let created=null;
+      if(isEdit) await Store.updateAccount(o.user,role==="viewer"?{user,name:name||o.name}:{user,name:name||dv,don_vi:dv});
+      else       created=await Store.addAccount({user,name:name||dv,don_vi:dv,role,pass:pw});
       close();
-      toast(isEdit?"Đã cập nhật tài khoản.":`Đã thêm tài khoản ${user}.`,"ok");
+      if(created&&created.temp) showTempPw(user,created.temp,`Đã thêm tài khoản ${role==="viewer"?"khách":"chi đoàn"}`);
+      else toast(isEdit?"Đã cập nhật tài khoản.":`Đã thêm tài khoản ${user}.`,"ok");
       await loadAccounts(); render();
     }catch(e){ showErr(e.message||"Không lưu được tài khoản."); const b=$("#ac_save"); if(b){b.disabled=false;b.textContent=isEdit?"Lưu thay đổi":"Thêm tài khoản";} }
   };
 }
 
 /* ---------- ĐỔI MẬT KHẨU ---------- */
+/* Mật khẩu tạm (chế độ demo; bản thật do máy chủ sinh) */
+function randomTempPw(){ const A="ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789"; const b=new Uint8Array(10); crypto.getRandomValues(b); return Array.from(b,x=>A[x%A.length]).join(""); }
+/* Hiện mật khẩu tạm 1 lần để Quản trị chuyển cho người dùng (máy chủ không lưu bản chữ rõ) */
+function showTempPw(user,temp,title){
+  const root=$("#modalRoot");
+  root.innerHTML=`<div class="modal-bg"><div class="modal" style="max-width:460px">
+    <div class="modal-head"><span>${esc(title||"Mật khẩu tạm")}</span><button class="x" id="tp_close">×</button></div>
+    <div style="padding:16px 18px">
+      <p style="margin:0 0 10px">Tài khoản <b class="mono">${esc(user)}</b> — mật khẩu tạm:</p>
+      <div style="display:flex;gap:8px;align-items:center"><input id="tp_val" class="mono" readonly value="${esc(temp)}" style="font-size:18px;letter-spacing:1px;flex:1"><button class="btn btn-ghost" id="tp_copy">Sao chép</button></div>
+      <p class="hint" style="margin:10px 0 0">Mật khẩu này <b>chỉ hiện một lần</b>. Hãy chuyển riêng cho người dùng; họ phải đổi mật khẩu ngay khi đăng nhập.</p>
+    </div>
+    <div class="modal-foot"><button class="btn btn-primary" id="tp_ok">Đã ghi lại</button></div>
+  </div></div>`;
+  const close=()=>root.innerHTML="";
+  $("#tp_close").onclick=close; $("#tp_ok").onclick=close;
+  $("#tp_copy").onclick=async()=>{ const i=$("#tp_val"); i.select(); try{ await navigator.clipboard.writeText(i.value); toast("Đã sao chép mật khẩu tạm.","ok"); }catch(e){ try{ document.execCommand("copy"); toast("Đã sao chép mật khẩu tạm.","ok"); }catch(e2){} } };
+}
 function openPwModal(force,onDone){
   const root=$("#modalRoot");
   root.innerHTML=`<div class="modal-bg"><div class="modal" style="max-width:460px">
