@@ -1067,15 +1067,30 @@ const SheetsStore = {
   cloud:true, sheets:true, user:null, token:null, url:CONFIG.GAS_URL,
   init(){},
   async _call(action, extra){
-    let res;
-    try{
-      // body dạng chuỗi -> Content-Type text/plain -> không kích hoạt preflight CORS
-      res = await fetch(this.url, {method:"POST", redirect:"follow",
-        body: JSON.stringify(Object.assign({action, token:this.token}, extra||{}))});
-    }catch(e){
-      throw new Error("Không kết nối được máy chủ. Kiểm tra link Apps Script (phải kết thúc bằng /exec) và quyền truy cập 'Bất kỳ ai'.");
+    // Giới hạn thời gian chờ: đường truyền đôi khi bị kẹt (yêu cầu không bao giờ trả về) -> không để màn hình treo mãi.
+    // Lệnh ĐỌC: chờ tối đa 30 giây, tự thử lại 1 lần. Lệnh GHI: không tự gửi lại (tránh ghi trùng), chỉ báo để người dùng kiểm tra.
+    const READ = {bootstrap:1,list:1,me:1,listAccounts:1,listProfiles:1,tlist:1,listTargets:1,listCriteria:1,getSettings:1};
+    const isRead = !!READ[action];
+    const limit = action==="uploadFile" ? 180000 : action==="aiDraft" ? 120000 : isRead ? 30000 : 60000;
+    const payload = JSON.stringify(Object.assign({action, token:this.token}, extra||{}));
+    let data, lastErr = null;
+    for(let attempt=0; attempt < (isRead ? 2 : 1); attempt++){
+      const ctl = (typeof AbortController!=="undefined") ? new AbortController() : null;
+      const timer = ctl ? setTimeout(()=>ctl.abort(), limit) : null;
+      try{
+        // body dạng chuỗi -> Content-Type text/plain -> không kích hoạt preflight CORS
+        const res = await fetch(this.url, {method:"POST", redirect:"follow", body: payload, signal: ctl ? ctl.signal : undefined});
+        const txt = await res.text();
+        try{ data = JSON.parse(txt); }catch(e){ data = undefined; lastErr = new Error("Máy chủ trả về dữ liệu không hợp lệ. Kiểm tra lại phần Triển khai (Deploy) của Apps Script."); }
+        if(data !== undefined) break;
+      }catch(e){
+        lastErr = (e && e.name==="AbortError")
+          ? new Error(isRead ? "Máy chủ phản hồi quá chậm, vui lòng thử lại sau giây lát."
+                             : "Máy chủ phản hồi quá chậm. Hãy tải lại trang để kiểm tra dữ liệu đã được lưu chưa trước khi lưu lại.")
+          : new Error("Không kết nối được máy chủ. Kiểm tra kết nối mạng, link Apps Script (phải kết thúc bằng /exec) và quyền truy cập 'Bất kỳ ai'.");
+      }finally{ if(timer) clearTimeout(timer); }
     }
-    let data; try{ data = await res.json(); }catch(e){ throw new Error("Máy chủ trả về dữ liệu không hợp lệ. Kiểm tra lại phần Triển khai (Deploy) của Apps Script."); }
+    if(data === undefined) throw lastErr || new Error("Không kết nối được máy chủ.");
     if(!data.ok){
       // Máy chủ yêu cầu đổi mật khẩu trước khi làm việc khác (tài khoản vừa khởi tạo / vừa đặt lại)
       if(data.code==="MUST_CHANGE"){
