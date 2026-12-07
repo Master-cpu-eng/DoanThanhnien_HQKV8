@@ -1075,6 +1075,9 @@ const SheetsStore = {
     const isRead = !!READ[action];
     const limit = action==="uploadFile" ? 180000 : action==="aiDraft" ? 120000 : action==="login" ? 30000
                 : action==="bootstrap" ? 20000 : isRead ? 12000 : 60000;
+    // Chống ghi trùng khi mạng chậm: lệnh THÊM mang mã nhận diện theo nội dung; máy chủ nhận lại đúng nội dung đó trong 10 phút
+    // sẽ trả lại kết quả lần trước thay vì ghi thêm một dòng nữa.
+    if(action==="add"||action==="tadd"||action==="tbulk"){ const s=JSON.stringify(extra||{}); let h1=0x811c9dc5,h2=5381; for(let i=0;i<s.length;i++){ const c=s.charCodeAt(i); h1=Math.imul(h1^c,16777619)>>>0; h2=(Math.imul(h2,33)+c)>>>0; } extra=Object.assign({},extra,{req_id:action+"_"+h1.toString(36)+h2.toString(36)+"_"+s.length}); }
     const payload = JSON.stringify(Object.assign({action, token:this.token}, extra||{}));
     let data, lastErr = null;
     for(let attempt=0; attempt < (isRead ? 3 : 1); attempt++){
@@ -1093,7 +1096,7 @@ const SheetsStore = {
           : new Error("Không kết nối được máy chủ. Kiểm tra kết nối mạng, link Apps Script (phải kết thúc bằng /exec) và quyền truy cập 'Bất kỳ ai'.");
       }finally{ if(timer) clearTimeout(timer); }
     }
-    if(data === undefined) throw lastErr || new Error("Không kết nối được máy chủ.");
+    if(data === undefined){ const e2 = lastErr || new Error("Không kết nối được máy chủ."); e2.network = true; throw e2; }   // lỗi đường truyền (không phải máy chủ từ chối)
     if(!data.ok){
       // Máy chủ yêu cầu đổi mật khẩu trước khi làm việc khác (tài khoản vừa khởi tạo / vừa đặt lại)
       if(data.code==="MUST_CHANGE"){
@@ -1120,13 +1123,13 @@ const SheetsStore = {
     if(!t||!u) return false;
     this.token=t; this.user=JSON.parse(u);
     try{ const d=await this._call("me"); if(d&&d.user&&typeof d.user.must_change!=="undefined") this.user.must_change=!!d.user.must_change; _saveSession(); return true; }
-    catch(e){ if(this.user&&this.user.must_change) return true; this.token=null; this.user=null; _clearSession(); return false; }
+    catch(e){ if(this.user&&this.user.must_change) return true; if(e&&e.network) return true; /* mạng chập chờn: giữ phiên, không đăng xuất */ this.token=null; this.user=null; _clearSession(); return false; }
   },
   async logout(){ try{ await this._call("logout"); }catch(e){}; this.token=null; this.user=null; _clearSession(); },
   async bootstrap(nam){
     const d=await this._call("bootstrap", nam?{nam}:{});
     (d.activities||[]).forEach(r=>{["nam","luot","khcn","sang_kien","cay","bien","do_dau","dang","kinh_phi","thang"].forEach(k=>r[k]=num(r[k]));if(!r.nam)r.nam=2026;});
-    return {activities:d.activities||[],profiles:d.profiles||[],members:d.members||[],dodau:d.dodau||[],targets:d.targets||[],criteria:d.criteria||[],settings:d.settings||{}};
+    return {activities:d.activities||[],profiles:d.profiles||[],members:d.members||[],dodau:d.dodau||[],targets:d.targets||[],criteria:d.criteria||[],settings:d.settings||{},others:d.others||null};
   },
   async list(nam){ const d=await this._call("list", nam?{nam}:{}); return (d.rows||[]).map(r=>{["nam","luot","khcn","sang_kien","cay","bien","do_dau","dang","kinh_phi","thang"].forEach(k=>r[k]=num(r[k]));if(!r.nam)r.nam=2026;return r;}); },
   async add(o){ const d=await this._call("add",{rec:o}); return d.rec; },
@@ -1145,7 +1148,7 @@ const SheetsStore = {
   async listDodau(){ const d=await this._call("tlist",{kind:"DoDau"}); return d.rows||[]; },
   async saveDodau(rec){ const d=await this._call(rec.id?"tupdate":"tadd",{kind:"DoDau",rec}); return d.rec||rec; },
   async removeDodau(id){ await this._call("tremove",{kind:"DoDau",id}); },
-  async bulkAdd(kind,rows){ const d=await this._call("tbulk",{kind,rows}); return d.added||0; },
+  async bulkAdd(kind,rows){ const d=await this._call("tbulk",{kind,rows}); this.lastSkipped=d.skipped||0; return d.added||0; },
   async listTargets(){ const d=await this._call("listTargets"); return d.rows||[]; },
   async saveTargets(rows){ const d=await this._call("saveTargets",{rows}); return d.saved||0; },
   async bulkRemove(kind,ids){ const d=await this._call("tbulkremove",{kind,ids}); return d.removed||0; },
@@ -1497,7 +1500,7 @@ function setDrawer(open){
   document.body.style.overflow = open ? "hidden" : "";
 }
 function applyData(d){
-  ACT=d.activities||[]; PROFILES=d.profiles||[]; MEMBERS=d.members||[]; DODAU=d.dodau||[]; TARGETS=d.targets||[]; CUSTOM_CRIT=d.criteria||[]; SETTINGS=d.settings||{};
+  ACT=d.activities||[]; PROFILES=d.profiles||[]; MEMBERS=d.members||[]; DODAU=d.dodau||[]; OTHERS=d.others||null; TARGETS=d.targets||[]; CUSTOM_CRIT=d.criteria||[]; SETTINGS=d.settings||{};
   try{CRIT_ORDER=SETTINGS.crit_order?JSON.parse(SETTINGS.crit_order):null;}catch(e){CRIT_ORDER=null;}
   try{HIDDEN_CRIT=SETTINGS.crit_hidden?JSON.parse(SETTINGS.crit_hidden):[];}catch(e){HIDDEN_CRIT=[];}
   try{RENAME=SETTINGS.crit_rename?JSON.parse(SETTINGS.crit_rename):{};}catch(e){RENAME={};}
@@ -1516,17 +1519,19 @@ async function fetchAllData(nam){
   ]);
   return {activities:a,profiles:p,members:m,dodau:dd,targets:t,criteria:c,settings:st||{}};
 }
-function _currentData(){ return {activities:ACT,profiles:PROFILES,members:MEMBERS,dodau:DODAU,targets:TARGETS,criteria:CUSTOM_CRIT,settings:SETTINGS}; }
+function _currentData(){ return {activities:ACT,profiles:PROFILES,members:MEMBERS,dodau:DODAU,targets:TARGETS,criteria:CUSTOM_CRIT,settings:SETTINGS,others:OTHERS}; }
 async function reload(fromCache){
   // Hiển thị ngay dữ liệu đã lưu tạm (nếu có) để không phải chờ máy chủ
   if(fromCache){
     try{const c=JSON.parse(sessionStorage.getItem(cacheKey()));if(c){applyData(c);render();}}catch(e){}
   }
   let d;
-  try{ d=await fetchAllData(curYear); }               // chỉ tải hoạt động của năm hiện tại
+  const wantAll = LOADED_ALL || LOADED_YEARS.size>1;    // đang xem nhiều năm / "Tất cả năm" -> giữ nguyên phạm vi sau khi lưu
+  try{ d=await fetchAllData(wantAll?null:curYear); }   // mặc định chỉ tải hoạt động của năm hiện tại
   catch(e){ toast("Lỗi tải dữ liệu: "+e.message,"bad"); if(!fromCache) render(); return; }
   applyData(d);
-  LOADED_ALL=false; LOADED_YEARS=new Set([num(curYear)]);
+  if(wantAll){ LOADED_ALL=true; LOADED_YEARS=new Set(NAM_LIST.map(num)); }
+  else { LOADED_ALL=false; LOADED_YEARS=new Set([num(curYear)]); }
   _dataSig=JSON.stringify(d);
   try{sessionStorage.setItem(cacheKey(),_dataSig);}catch(e){}
   render();
@@ -1799,8 +1804,15 @@ function critNote(c){
   if(lvs) return '<div class="hint" style="margin-top:3px;font-weight:500;color:var(--muted)">🛈 Đạt <b>100%</b> khi đơn vị có ít nhất 1 hoạt động thuộc lĩnh vực <b>“'+esc(lvs[0])+'”</b> ở tab Nhập liệu.</div>';
   return '';
 }
+/* Tài khoản chi đoàn chỉ có danh sách của đơn vị mình; máy chủ gửi kèm số liệu TÓM TẮT (không tên) của đơn vị khác (OTHERS)
+   để xếp hạng thi đua và tổng hợp toàn Đoàn tính đúng như Quản trị nhìn thấy. */
+let OTHERS=null;
+function _addOthers(own,extra){ if(!extra||!extra.length) return own; const have=new Set(own.map(x=>x.don_vi)); return own.concat(extra.filter(x=>!have.has(x.don_vi))); }   // chỉ bổ sung đơn vị chưa có trong danh sách -> không đếm 2 lần
+function htxsPool(){ return OTHERS ? _addOthers(MEMBERS,OTHERS.htxs) : MEMBERS; }
+function ddPool(){ return OTHERS ? _addOthers(DODAU,OTHERS.dodau) : DODAU; }
+function memberCountRaw(unit){ const own=MEMBERS.filter(m=>m.don_vi===unit).length; return own || (OTHERS&&OTHERS.members&&num(OTHERS.members[unit])) || 0; }
 function htxsCount(unit,year){
-  return MEMBERS.filter(m=>(!unit||m.don_vi===unit)
+  return htxsPool().filter(m=>(!unit||m.don_vi===unit)
     && /xuất sắc/.test(String(m.xep_loai||"").toLowerCase())
     && (!year||String(m.nam_xep_loai||"")===String(year))).length;
 }
@@ -1815,7 +1827,7 @@ function ddActive(m,year){
 }
 /* Mức đỡ đầu nhập kiểu Việt Nam ("500.000") hoặc số */
 const mucVN=v=>typeof v==="number"?v:num(ungroup(v));
-function dodauCount(unit,year){ return DODAU.filter(m=>(!unit||m.don_vi===unit)&&ddActive(m,year||curYear)).length; }
+function dodauCount(unit,year){ return ddPool().filter(m=>(!unit||m.don_vi===unit)&&ddActive(m,year||curYear)).length; }
 /* Ánh xạ 4 tiêu chí tỷ lệ (%) sang LĨNH VỰC hoạt động ở tab Nhập liệu.
    Nếu đơn vị có ít nhất 1 hoạt động thuộc lĩnh vực tương ứng (trong năm) => tiêu chí đạt 100% (bằng chỉ tiêu đã phân bổ).
    (Muốn đổi lĩnh vực cho từng tiêu chí, chỉ cần sửa danh sách LINH_VUC[...] bên dưới.) */
@@ -1840,8 +1852,8 @@ function critTargetVal(c,unit,year){
   return v;
 }
 function unitMemberTotal(unit){
-  if(!unit) return DON_VI.slice(1).reduce((s,dv)=>s+(num(getProfile(dv).so_doan_vien)||MEMBERS.filter(m=>m.don_vi===dv).length),0);
-  return num(getProfile(unit).so_doan_vien)||MEMBERS.filter(m=>m.don_vi===unit).length;
+  if(!unit) return DON_VI.slice(1).reduce((s,dv)=>s+(num(getProfile(dv).so_doan_vien)||memberCountRaw(dv)),0);
+  return num(getProfile(unit).so_doan_vien)||memberCountRaw(unit);
 }
 /* Giá trị THỰC HIỆN của một tiêu chí:
    - Xếp loại HTXS: đếm từ Danh sách đoàn viên
@@ -2172,7 +2184,7 @@ function viewEntry(){
     const unitLabel = !seeAll() ? u.don_vi : (entryFilterUnit==="__all" ? "Tất cả đơn vị (toàn Đoàn Chi cục)" : entryFilterUnit);
     const yearLabel = entryFilterYear==="__all" ? "Tất cả năm" : ("Năm "+entryFilterYear);
     const monthLabel = entryFilterMonth==="__all" ? "" : (" · Tháng "+entryFilterMonth);
-    const subtitle = `${yearLabel}${monthLabel} · Xuất ngày ${fmtDMY(new Date().toISOString().slice(0,10))}`;
+    const subtitle = `${yearLabel}${monthLabel} · Xuất ngày ${fmtDMY(dISO(new Date()))}`;
     exportActivities(filtered,{showUnitCol:seeAll()&&entryFilterUnit==="__all",unitLine:unitLabel,subtitle});
   };tb.appendChild(exp);
   card.appendChild(tb);
@@ -2321,7 +2333,7 @@ function openForm(a){
         ? `<img src="https://drive.google.com/thumbnail?id=${id}&sz=w160" alt="Ảnh ${i+1}" style="width:100%;height:100%;object-fit:cover">`
         : `<div style="padding:6px;font-size:10.5px;color:var(--muted);word-break:break-all;line-height:1.3">Đường dẫn ${i+1}</div>`;
       return `<div style="position:relative;width:86px;height:86px;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--surface-2);flex:0 0 auto">
-        <a href="${esc(u)}" target="_blank" rel="noopener" title="Mở ảnh/đường dẫn" style="display:block;width:100%;height:100%;text-decoration:none">${media}</a>
+        <a href="${/^https?:\/\//i.test(u)?esc(u):"#"}" target="_blank" rel="noopener" title="Mở ảnh/đường dẫn" style="display:block;width:100%;height:100%;text-decoration:none">${media}</a>
         <button type="button" class="mcdel" data-i="${i}" title="Bỏ ảnh này khỏi hoạt động" style="position:absolute;top:2px;right:2px;width:20px;height:20px;border:none;border-radius:50%;background:rgba(192,57,43,.92);color:#fff;font-weight:700;font-size:14px;line-height:18px;padding:0;cursor:pointer">×</button>
       </div>`;
     }).join("");
@@ -2615,7 +2627,7 @@ function viewKetXuat(){
     try{
       const html=reportToHTML(B);
       const blob=new Blob(["﻿"+html],{type:"application/msword;charset=utf-8"});
-      const a=el("a");a.href=URL.createObjectURL(blob);a.download=`Bao_cao_cong_tac_Doan_${curYear}_${new Date().toISOString().slice(0,10)}.doc`;document.body.appendChild(a);a.click();a.remove();
+      const a=el("a");a.href=URL.createObjectURL(blob);a.download=`Bao_cao_cong_tac_Doan_${curYear}_${dISO(new Date())}.doc`;document.body.appendChild(a);a.click();a.remove();
       toast("Đã tải file Word báo cáo.","ok");
     }catch(e){ toast("Không tạo được file Word: "+e.message,"bad"); }
   };
@@ -2681,7 +2693,7 @@ function viewKetXuat(){
         const bodyH=$("#ai_out").value.split(/\n/).map(l=>l.trim()?`<p style="margin:4pt 0;text-align:justify">${e2(l)}</p>`:"<p>&nbsp;</p>").join("");
         const html=`<html xmlns:o="urn:schemas-microsoft-com:office:office"><head><meta charset="utf-8"><style>@page{margin:2cm}body{font-family:'Times New Roman',serif;font-size:13pt;line-height:1.45}</style></head><body>${bodyH}</body></html>`;
         const blob=new Blob(["﻿"+html],{type:"application/msword;charset=utf-8"});
-        const a=el("a");a.href=URL.createObjectURL(blob);a.download="Bao_cao_AI_"+curYear+"_"+new Date().toISOString().slice(0,10)+".doc";document.body.appendChild(a);a.click();a.remove();
+        const a=el("a");a.href=URL.createObjectURL(blob);a.download="Bao_cao_AI_"+curYear+"_"+dISO(new Date())+".doc";document.body.appendChild(a);a.click();a.remove();
         toast("Đã tải file Word.","ok");
       };
     }catch(e){ toast("AI lỗi: "+e.message,"bad"); }
@@ -2741,7 +2753,7 @@ function exportTableXLS(filename,unitLine,title,subtitle,cols,rows){
   });
   h+='</table></body></html>';
   const blob=new Blob(["\uFEFF"+h],{type:"application/vnd.ms-excel;charset=utf-8"});
-  const a=el("a");a.href=URL.createObjectURL(blob);a.download=filename+"_"+new Date().toISOString().slice(0,10)+".xls";a.click();
+  const a=el("a");a.href=URL.createObjectURL(blob);a.download=filename+"_"+dISO(new Date())+".xls";a.click();
   toast("Đã xuất file Excel.","ok");
 }
 function exportActivities(rows,meta){
@@ -3002,6 +3014,7 @@ function importDate(v){
   if(v==null||v==="") return "";
   if(v instanceof Date) return cellVal(v);
   const s=String(v).trim();
+  if(/^\d{4}$/.test(s) && +s>=1900 && +s<=2100) return s;   // chỉ có năm sinh (kiểm tra TRƯỚC số seri, nếu không "1995" bị đọc thành năm 1905)
   if(/^\d{4,5}(\.\d+)?$/.test(s)){ const n=parseFloat(s); if(n>59&&n<80000){ const d=new Date(Date.UTC(1899,11,30)+Math.round(n)*86400000); return d.toISOString().slice(0,10); } }
   if(/^\d{4}$/.test(s)) return s;   // chỉ có năm sinh
   const m=s.match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{4})$/); if(m) return `${m[3]}-${m[2].padStart(2,"0")}-${m[1].padStart(2,"0")}`;
@@ -3081,8 +3094,8 @@ function openImport(kind){
       if(!isAdmin) msg+=`\nTất cả sẽ được thêm vào đơn vị: ${u.don_vi}.`;
       if(!confirm(msg)) return;
       toast("Đang nhập dữ liệu…","ok");
-      const n=await Store.bulkAdd(kind,recs);
-      toast(`Đã nhập ${n} ${label} vào danh sách.`,"ok");
+      const n=await Store.bulkAdd(kind,recs); const sk=Store.lastSkipped||0;
+      toast(`Đã nhập ${n} ${label} vào danh sách.`+(sk?` Bỏ qua ${sk} dòng trùng Mã CC đã có (có thể ở chi đoàn khác).`:""),"ok");
       await reload();
     }catch(e){ toast("Nhập thất bại: "+e.message,"bad"); }
   };
@@ -3113,7 +3126,14 @@ function parseRosterRows(rows2D){
   return out;
 }
 
-/* Hộp thoại thêm/sửa dùng chung cho Đoàn viên & Đỡ đầu */
+/* Chống trùng Mã công chức khi thêm/sửa đoàn viên (so khớp bỏ số 0 đầu; máy chủ kiểm tra lại trên toàn Chi cục) */
+function ccKey(v){ const s=String(v==null?"":v).trim().replace(/^'/,""); return s? s.replace(/^0+(?=\d)/,"").toLowerCase() : ""; }
+function memberDupCheck(out,orig){
+  const k=ccKey(out.ma_cc); if(!k) return "";
+  if(orig && orig.id && ccKey(orig.ma_cc)===k) return "";   // sửa người khác trường, Mã CC giữ nguyên -> không chặn (như máy chủ)
+  const d=MEMBERS.find(m=>m.id!==out.id && ccKey(m.ma_cc)===k);
+  return d ? `Mã công chức ${out.ma_cc} đã có trong danh sách: ${d.ho_ten||""} (${d.don_vi||""}). Hãy kiểm tra lại hoặc sửa bản ghi đã có thay vì thêm mới.` : "";
+}/* Hộp thoại thêm/sửa dùng chung cho Đoàn viên & Đỡ đầu */
 function openListForm(opts){
   const {title,fields,rec,isAdmin,lockUnit,saver}=opts;
   const o=Object.assign({},rec);
@@ -3125,9 +3145,13 @@ function openListForm(opts){
     const w=f.w==="full"?" full":"";
     const v=o[f.key]==null?"":o[f.key];
     let inner;
-    if(f.type==="select") inner=`<select id="lf_${f.key}">${f.opts.map(x=>`<option ${String(x)===String(v)?"selected":""}>${esc(x)}</option>`).join("")}</select>`;
+    // Giá trị đang lưu không nằm trong danh sách chọn (vd "nữ", "X", cách viết khác) -> giữ nguyên làm 1 lựa chọn, không bị xóa trắng khi lưu
+    if(f.type==="select"){ const opts=f.opts.slice(); if(String(v)!=="" && !opts.some(x=>String(x)===String(v))) opts.push(String(v));
+      inner=`<select id="lf_${f.key}">${opts.map(x=>`<option ${String(x)===String(v)?"selected":""}>${esc(x)}</option>`).join("")}</select>`; }
     else if(f.type==="textarea") inner=`<textarea id="lf_${f.key}" rows="2">${esc(v)}</textarea>`;
-    else if(f.type==="date") inner=`<input id="lf_${f.key}" type="date" value="${esc(toDateInput(v))}">`;
+    else if(f.type==="date"){ const yOnly=/^\d{4}$/.test(String(v).trim()); const dv=yOnly?"":toDateInput(v);
+      const keepNote=(String(v).trim()!=="" && !dv) ? ` title="Đang lưu: ${esc(String(v))} — để trống thì giữ nguyên"` : "";
+      inner=`<input id="lf_${f.key}" type="date" value="${esc(dv)}"${keepNote}>${keepNote?`<div class="hint">Đang lưu: <b>${esc(String(v))}</b> (để trống thì giữ nguyên)</div>`:""}`; }
     else if(f.money) inner=`<input id="lf_${f.key}" class="numgrp" inputmode="numeric" value="${v!==""&&v!=null?groupVN(v):""}" placeholder="0">`;
     else inner=`<input id="lf_${f.key}" value="${esc(v)}" placeholder="${esc(f.ph||"")}">`;
     return `<div class="${(f.req?"req":"")}${w}"><label>${esc(f.label)}</label>${inner}</div>`;
@@ -3151,9 +3175,13 @@ function openListForm(opts){
     const g=id=>{const e=$("#"+id);return e?e.value:"";};
     const out=Object.assign({},o);
     out.don_vi=isAdmin?g("lf_dv"):lockUnit;
-    fields.forEach(f=>{ out[f.key]= f.money ? String(num(ungroup(g("lf_"+f.key)))) : g("lf_"+f.key).trim(); });
+    fields.forEach(f=>{ out[f.key]= f.money ? String(num(ungroup(g("lf_"+f.key)))) : g("lf_"+f.key).trim();
+      // Ngày đang lưu dạng chỉ có năm / không đọc được mà người dùng để trống -> giữ nguyên, không xóa
+      if(f.type==="date" && !out[f.key] && o[f.key]!=null && String(o[f.key]).trim()!=="" && (/^\d{4}$/.test(String(o[f.key]).trim()) || !toDateInput(o[f.key]))) out[f.key]=o[f.key];
+    });
     const reqf=fields.find(f=>f.req);
     if(reqf && !out[reqf.key]){toast("Vui lòng nhập "+reqf.label.toLowerCase()+".","bad");return;}
+    if(opts.check){ const msg=opts.check(out,o); if(msg){ toast(msg,"bad"); return; } }
     try{
       $("#lf_save").disabled=true;$("#lf_save").textContent="Đang lưu…";
       await saver(out);
@@ -3170,7 +3198,7 @@ function viewDoanVien(){
   const head=el("div","pagehead");
   head.innerHTML=`<div><h2>Danh sách đoàn viên</h2><p>${isViewer()?"Xem danh sách đoàn viên của toàn Đoàn Chi cục (chỉ xem).":(isAdmin?"Quản lý, theo dõi đoàn viên của toàn Đoàn Chi cục — thêm, sửa, xóa và tra cứu.":"Danh sách đoàn viên của <b>"+esc(u.don_vi)+"</b>.")}</p></div>`;
   const addBtn=el("button","btn btn-primary",IC.add+"Thêm đoàn viên");
-  addBtn.onclick=()=>openListForm({title:"đoàn viên",fields:MEMBER_FIELDS,rec:{},isAdmin,lockUnit:isAdmin?DON_VI[1]:u.don_vi,saver:r=>Store.saveMember(r)});
+  addBtn.onclick=()=>openListForm({title:"đoàn viên",fields:MEMBER_FIELDS,rec:{},isAdmin,lockUnit:isAdmin?DON_VI[1]:u.don_vi,saver:r=>Store.saveMember(r),check:memberDupCheck});
   const impBtn=el("button","btn btn-ghost btn-sm",IC.up+"Nhập từ Excel/CSV");impBtn.onclick=()=>openImport("DoanVien");
   const acts=el("div");acts.style.cssText="display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:flex-end;flex:0 0 auto";if(!isViewer())acts.appendChild(addBtn);
   head.appendChild(acts);box.appendChild(head);
@@ -3240,7 +3268,7 @@ function viewDoanVien(){
         ${seeAll()?`<td style="font-size:12px">${esc(m.don_vi)}</td>`:""}<td></td>`;
       const act=el("div","rowact");
       if(canEdit){
-        const e=el("button","iconbtn",IC.edit+"Sửa");e.onclick=()=>openListForm({title:"đoàn viên",fields:MEMBER_FIELDS,rec:m,isAdmin,lockUnit:m.don_vi,saver:r=>Store.saveMember(r)});
+        const e=el("button","iconbtn",IC.edit+"Sửa");e.onclick=()=>openListForm({title:"đoàn viên",fields:MEMBER_FIELDS,rec:m,isAdmin,lockUnit:m.don_vi,saver:r=>Store.saveMember(r),check:memberDupCheck});
         const d=el("button","iconbtn del",IC.trash+"Xóa");d.onclick=async()=>{if(!confirm(`Xóa đoàn viên “${m.ho_ten}”?`))return;try{await Store.removeMember(m.id);toast("Đã xóa.","ok");await reload();}catch(err){toast("Không xóa được: "+err.message,"bad");}};
         act.appendChild(e);act.appendChild(d);
       }else act.innerHTML='<span style="color:var(--muted);font-size:12px">—</span>';
@@ -3248,8 +3276,8 @@ function viewDoanVien(){
     });
     t.appendChild(tbody);scroll.appendChild(t);
     // gắn xử lý ô tích
-    const selIds=pageData.filter(m=>isAdmin||m.don_vi===u.don_vi).map(m=>String(m.id));
-    const selall=t.querySelector(".selall");
+    const selIds=isViewer()?[]:pageData.filter(m=>isAdmin||m.don_vi===u.don_vi).map(m=>String(m.id));   // khách: không chọn để xóa
+    const selall=t.querySelector(".selall"); if(isViewer()) selall.style.visibility="hidden";
     const setAllState=()=>{const all=selIds.length>0&&selIds.every(id=>sel.has(id));selall.checked=all;selall.indeterminate=!all&&selIds.some(id=>sel.has(id));};
     selall.onchange=()=>{if(selall.checked)selIds.forEach(id=>sel.add(id));else selIds.forEach(id=>sel.delete(id));refresh();};
     t.querySelectorAll(".selrow").forEach(cb=>{const id=cb.getAttribute("data-id");cb.checked=sel.has(id);
@@ -3265,7 +3293,7 @@ function viewDoanVien(){
       {h:"Họ và tên",k:"ho_ten"},{h:"Mã CC",k:"ma_cc"},{h:isViewer()?"Năm sinh":"Ngày sinh",k:"ngay_sinh",f:v=>isViewer()?String(toDateInput(v)||v||"").slice(0,4):fmtDMY(v)},{h:"Giới tính",k:"gioi_tinh"},
       {h:"Đối tượng",k:"doi_tuong"},{h:"Đơn vị công tác (phòng/đội)",k:"phong_ban"},{h:"Chức vụ",k:"chuc_vu"},
       {h:"Chức danh đoàn thể",k:"chuc_danh"},{h:"Đảng viên",k:"dang_vien"},{h:"Ngày vào Đảng",k:"ngay_vao_dang",f:fmtDMY},{h:"Ghi chú",k:"ghi_chu"}]);
-    exportTableXLS("danh_sach_doan_vien",unitLabel,"DANH SÁCH ĐOÀN VIÊN",`Tổng số: ${data.length} đoàn viên · Xuất ngày ${fmtDMY(new Date().toISOString().slice(0,10))}`,cols,data);};
+    exportTableXLS("danh_sach_doan_vien",unitLabel,"DANH SÁCH ĐOÀN VIÊN",`Tổng số: ${data.length} đoàn viên · Xuất ngày ${fmtDMY(dISO(new Date()))}`,cols,data);};
   box.appendChild(stats);box.appendChild(bulk);box.appendChild(card);
   refresh();
   return box;
@@ -3350,8 +3378,8 @@ function viewDoDau(){
       tr.lastChild.appendChild(act);tbody.appendChild(tr);
     });
     t.appendChild(tbody);scroll.appendChild(t);
-    const selIds=pageData.filter(m=>isAdmin||m.don_vi===u.don_vi).map(m=>String(m.id));
-    const selall=t.querySelector(".selall");
+    const selIds=isViewer()?[]:pageData.filter(m=>isAdmin||m.don_vi===u.don_vi).map(m=>String(m.id));   // khách: không chọn để xóa
+    const selall=t.querySelector(".selall"); if(isViewer()) selall.style.visibility="hidden";
     const setAllState=()=>{const all=selIds.length>0&&selIds.every(id=>sel.has(id));selall.checked=all;selall.indeterminate=!all&&selIds.some(id=>sel.has(id));};
     selall.onchange=()=>{if(selall.checked)selIds.forEach(id=>sel.add(id));else selIds.forEach(id=>sel.delete(id));refresh();};
     t.querySelectorAll(".selrow").forEach(cb=>{const id=cb.getAttribute("data-id");cb.checked=sel.has(id);
@@ -3367,7 +3395,7 @@ function viewDoDau(){
     const cols=[{h:"TT",k:"__stt"}].concat(showU?[{h:"Đơn vị nhận đỡ đầu",k:"don_vi"}]:[]).concat([
       {h:"Họ tên trẻ",k:"ho_ten"},{h:"Năm sinh",k:"nam_sinh"},{h:"Trường/lớp",k:"truong_lop"},].concat(isViewer()?[]:[{h:"Địa chỉ gia đình",k:"dia_chi"},{h:"Hoàn cảnh gia đình",k:"hoan_canh"},{h:"SĐT",k:"sdt"}]).concat([
       {h:"Thời hạn nhận đỡ đầu",k:"thoi_han"},{h:"Mức đỡ đầu/tháng (đồng)",k:"muc_thang",num:true},{h:"Ghi chú",k:"ghi_chu"}]));
-    exportTableXLS("danh_sach_do_dau",unitLabel,"DANH SÁCH ĐỠ ĐẦU THIẾU NHI",`Tổng ${data.length} cháu · Tổng mức ${fmt(tongMuc)} đ/tháng · Xuất ngày ${fmtDMY(new Date().toISOString().slice(0,10))}`,cols,data);};
+    exportTableXLS("danh_sach_do_dau",unitLabel,"DANH SÁCH ĐỠ ĐẦU THIẾU NHI",`Tổng ${data.length} cháu · Tổng mức ${fmt(tongMuc)} đ/tháng · Xuất ngày ${fmtDMY(dISO(new Date()))}`,cols,data);};
   box.appendChild(stats);box.appendChild(bulk);box.appendChild(card);
   refresh();
   return box;
