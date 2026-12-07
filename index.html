@@ -1068,13 +1068,16 @@ const SheetsStore = {
   init(){},
   async _call(action, extra){
     // Giới hạn thời gian chờ: đường truyền đôi khi bị kẹt (yêu cầu không bao giờ trả về) -> không để màn hình treo mãi.
-    // Lệnh ĐỌC: chờ tối đa 30 giây, tự thử lại 1 lần. Lệnh GHI: không tự gửi lại (tránh ghi trùng), chỉ báo để người dùng kiểm tra.
+    // Lệnh ĐỌC: mỗi lần chờ tối đa 12 giây (tải toàn bộ: 20 giây), tự thử lại tới 3 lần — bình thường chỉ mất 1–5 giây,
+    // mạng chập chờn (4G, wifi yếu) thì một yêu cầu có thể "đứng" mãi, gửi lại thường xong ngay.
+    // Lệnh GHI: không tự gửi lại (tránh ghi trùng), chỉ báo để người dùng kiểm tra.
     const READ = {bootstrap:1,list:1,me:1,listAccounts:1,listProfiles:1,tlist:1,listTargets:1,listCriteria:1,getSettings:1};
     const isRead = !!READ[action];
-    const limit = action==="uploadFile" ? 180000 : action==="aiDraft" ? 120000 : isRead ? 30000 : 60000;
+    const limit = action==="uploadFile" ? 180000 : action==="aiDraft" ? 120000 : action==="login" ? 30000
+                : action==="bootstrap" ? 20000 : isRead ? 12000 : 60000;
     const payload = JSON.stringify(Object.assign({action, token:this.token}, extra||{}));
     let data, lastErr = null;
-    for(let attempt=0; attempt < (isRead ? 2 : 1); attempt++){
+    for(let attempt=0; attempt < (isRead ? 3 : 1); attempt++){
       const ctl = (typeof AbortController!=="undefined") ? new AbortController() : null;
       const timer = ctl ? setTimeout(()=>ctl.abort(), limit) : null;
       try{
@@ -1085,7 +1088,7 @@ const SheetsStore = {
         if(data !== undefined) break;
       }catch(e){
         lastErr = (e && e.name==="AbortError")
-          ? new Error(isRead ? "Máy chủ phản hồi quá chậm, vui lòng thử lại sau giây lát."
+          ? new Error((isRead || action==="login") ? "Máy chủ phản hồi quá chậm (mạng chập chờn), vui lòng thử lại sau giây lát."
                              : "Máy chủ phản hồi quá chậm. Hãy tải lại trang để kiểm tra dữ liệu đã được lưu chưa trước khi lưu lại.")
           : new Error("Không kết nối được máy chủ. Kiểm tra kết nối mạng, link Apps Script (phải kết thúc bằng /exec) và quyền truy cập 'Bất kỳ ai'.");
       }finally{ if(timer) clearTimeout(timer); }
