@@ -591,10 +591,35 @@ html[data-theme="dark"] .greet{box-shadow:0 10px 28px rgba(0,0,0,.4)}
 html[data-theme="dark"] .tabbar{box-shadow:0 -6px 20px rgba(0,0,0,.4)}
 html[data-theme="dark"] .rk.top{color:#3A2A00}
 .tgt.tgt-under .name{color:var(--red-text)}
+
+/* ===== NÂNG CẤP GIAO DIỆN 12/12/2026 — trợ năng, bảng Nhập liệu, chuyển động ===== */
+:root{--focus:#1877D2;--ease-out:cubic-bezier(0.23,1,0.32,1)}
+html[data-theme="dark"]{--focus:#6CB4F5}
+/* Viền focus chỉ hiện khi dùng bàn phím (Tab), không hiện khi bấm chuột */
+:where(a,button,input,select,textarea,summary,[tabindex]):focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.modal-head .x:focus-visible,.greet :focus-visible{outline-color:#fff}
+.field input:focus,.field select:focus,.form-grid input:focus,.form-grid select:focus,.form-grid textarea:focus,.prof-grid input:focus{box-shadow:0 0 0 3px rgba(24,119,210,.2)}
+/* Bảng Nhập liệu: cột không còn bị bóp tới mức mỗi chữ một dòng */
+.acttbl td.unitcell{min-width:136px;font-weight:600}
+.acttbl td.num{white-space:nowrap}
+.acttbl td.lvcell{min-width:150px}
+.acttbl td.htcell{min-width:140px}
+/* Cửa sổ nhập liệu: hiện ra mượt (nền mờ dần, khung nổi lên nhẹ), ~220ms */
+.modal-bg{transition:opacity .2s var(--ease-out)}
+.modal{transition:opacity .22s var(--ease-out),transform .22s var(--ease-out)}
+@starting-style{.modal-bg{opacity:0}.modal{opacity:0;transform:translateY(8px) scale(.97)}}
+@media (prefers-reduced-motion:reduce){.modal{transition:opacity .15s linear}}
+/* Điện thoại, máy tính bảng: nút đủ lớn để chạm (≥ 40px) */
+@media (pointer:coarse){
+  .iconbtn{min-height:40px;padding:8px 12px}
+  .modal-head .x{width:40px;height:40px}
+  .pweye{padding:10px}
+}
 </style>
 <!-- SheetJS 0.20.3 (bản 0.18.5 có lỗ hổng CVE-2023-30533, CVE-2024-22363); integrity khóa đúng nội dung thư viện -->
-<script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" integrity="sha384-EnyY0/GSHQGSxSgMwaIPzSESbqoOLSexfnSMN2AP+39Ckmn92stwABZynq1JyzdT" crossorigin="anonymous"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js" integrity="sha384-bs/nf9FbdNouRbMiFcrcZfLXYPKiPaGVGplVbv7dLGECccEXDW+S3zjqSKR5ZEaD" crossorigin="anonymous"></script>
+<script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" integrity="sha384-EnyY0/GSHQGSxSgMwaIPzSESbqoOLSexfnSMN2AP+39Ckmn92stwABZynq1JyzdT" crossorigin="anonymous" defer></script>
+<!-- defer: 2 thư viện (≈1 MB) tải song song, không còn chặn hiện trang; chỉ dùng khi bấm Nhập Excel / mở Thống kê -->
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js" integrity="sha384-bs/nf9FbdNouRbMiFcrcZfLXYPKiPaGVGplVbv7dLGECccEXDW+S3zjqSKR5ZEaD" crossorigin="anonymous"></script>
 </head>
 <body>
 
@@ -674,7 +699,7 @@ html[data-theme="dark"] .rk.top{color:#3A2A00}
       <div class="field">
         <label>Mật khẩu</label>
         <div class="pwwrap">
-          <input id="li_pass" type="password" autocomplete="current-password" placeholder="••••••••">
+          <input id="li_pass" type="password" autocomplete="current-password" placeholder="Nhập mật khẩu">
           <button type="button" class="pweye" data-for="li_pass" aria-label="Hiện/ẩn mật khẩu"></button>
         </div>
       </div>
@@ -746,7 +771,7 @@ html[data-theme="dark"] .rk.top{color:#3A2A00}
 </div>
 
 <div id="modalRoot"></div>
-<div id="toast" class="toast"></div>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
 
 <!-- Supabase không dùng (đang chạy Google Sheets): bỏ thư viện tải từ ngoài cho nhẹ và an toàn.
      Nếu sau này dùng Supabase, thêm lại thẻ script supabase-js có ghim phiên bản. -->
@@ -1214,6 +1239,56 @@ const pctText=p=>{ if(!isFinite(p)||p<=0) return "0"; let x=Math.round(p*1000)/1
 /* Tỷ lệ số nguyên cho thanh tiến độ/ma trận: làm tròn thường, chưa đạt thì tối đa 99% */
 const pctInt=p=>{ if(!isFinite(p)||p<=0) return 0; const x=Math.round(p*100); return p<1?Math.min(99,x):x; };
 function toast(msg,kind){const t=$("#toast");t.className="toast show "+(kind||"");t.textContent=msg;setTimeout(()=>t.className="toast",2200);}
+/* Tên đơn vị rút gọn để hiện trong bảng hẹp (tên đầy đủ hiện khi rê chuột) — chỉ đổi cách HIỂN THỊ, không đổi dữ liệu */
+function unitShort(dv){
+  let s=String(dv||"").trim();
+  if(s===ADMIN_UNIT) return "Đoàn Chi cục";
+  s=s.replace(/^Chi đoàn Đội Kiểm soát Hải quan$/,"Đội KSHQ")
+     .replace(/^Chi đoàn Hải quan cửa khẩu\s+/,"CK ")
+     .replace(/quốc tế\s+/,"QT ")
+     .replace(/Hoành Mô – Bắc Phong Sinh/,"Hoành Mô – BPS");
+  return s;
+}
+/* Cửa sổ (modal): khai báo cho trình đọc màn hình, Esc để đóng, giữ Tab trong cửa sổ, đóng xong trả focus về nút đã mở.
+   Áp dụng chung cho mọi cửa sổ vẽ vào #modalRoot — không phải sửa từng form. */
+(function(){
+  const root=document.getElementById("modalRoot"); if(!root) return;
+  const coarse=window.matchMedia&&matchMedia("(pointer:coarse)").matches;
+  let opener=null, seq=0;
+  const focusables=m=>[...m.querySelectorAll('button,[href],input,select,textarea,[tabindex]:not([tabindex="-1"])')].filter(e=>!e.disabled&&e.offsetParent!==null);
+  new MutationObserver(()=>{
+    const m=root.querySelector(".modal");
+    if(!m){ if(opener&&document.contains(opener)) try{opener.focus({preventScroll:true});}catch(e){} opener=null; return; }
+    if(m.dataset.a11y) return; m.dataset.a11y="1";
+    if(!opener) opener=document.activeElement;
+    m.setAttribute("role","dialog"); m.setAttribute("aria-modal","true"); m.tabIndex=-1;
+    const head=m.querySelector(".modal-head>span");
+    if(head){ if(!head.id) head.id="mdl_t"+(++seq); m.setAttribute("aria-labelledby",head.id); }
+    m.querySelectorAll(".modal-head .x").forEach(x=>{ if(!x.getAttribute("aria-label")) x.setAttribute("aria-label","Đóng"); });
+    m.addEventListener("input",()=>{ m.dataset.dirty="1"; });
+    requestAnimationFrame(()=>{
+      if(m.contains(document.activeElement)) return;
+      // Điện thoại: không tự bật bàn phím; máy tính: đưa con trỏ vào ô đầu tiên
+      const f=coarse?null:focusables(m).find(e=>!e.classList.contains("x"));
+      (f||m).focus({preventScroll:true});
+    });
+  }).observe(root,{childList:true,subtree:true});
+  document.addEventListener("keydown",e=>{
+    const m=root.querySelector(".modal");
+    if(!m){ if(e.key==="Escape"&&typeof setDrawer==="function") setDrawer(false); return; }
+    if(e.key==="Escape"){
+      const x=m.querySelector(".modal-head .x"); if(!x||x.offsetParent===null) return;
+      e.preventDefault();
+      if(m.dataset.dirty && !confirm("Đóng cửa sổ? Nội dung vừa nhập sẽ không được lưu.")) return;
+      x.click(); return;
+    }
+    if(e.key==="Tab"){
+      const f=focusables(m); if(!f.length) return; const a=f[0], z=f[f.length-1], cur=document.activeElement;
+      if(e.shiftKey&&(cur===a||cur===m||!m.contains(cur))){e.preventDefault();z.focus();}
+      else if(!e.shiftKey&&(cur===z||!m.contains(cur))){e.preventDefault();a.focus();}
+    }
+  });
+})();
 
 function tierClass(p){return p>=1?"lv-green":p>=0.7?"lv-amber":"lv-red";}
 function tierColor(p){return p>=1?"#059669":p>=0.7?"#D97706":"#DC2626";}
@@ -1420,6 +1495,7 @@ function renderNav(){
     const b=el("button","navitem"+(t.id===curTab?" active":""));
     b.innerHTML=navIco(t.id)+`<span class="lbl">${t.label}</span>`;
     b.title=t.label;
+    if(t.id===curTab) b.setAttribute("aria-current","page");
     b.onclick=()=>goTab(t.id);
     nav.appendChild(b); placed[t.id]=1;
   };
@@ -2282,12 +2358,12 @@ function viewEntry(){
       const canEdit=!isViewer()&&(isAdmin||a.don_vi===u.don_vi);
       const tr=el("tr");
       tr.innerHTML=`<td class="num">${(entryPage-1)*entrySize+i+1}</td>
-        <td>${esc(a.don_vi)}</td>
+        <td class="unitcell" title="${esc(a.don_vi)}">${esc(unitShort(a.don_vi))}</td>
         <td class="num">${esc(a.nam||2026)}</td><td class="num">Tháng ${esc(actMonth(a))}</td>
         <td class="num">${a.ngay?esc(fmtDMY(a.ngay)):"–"}</td>
         <td><b>${esc(a.ten)}</b></td>
-        <td><span class="tag">${esc((a.linh_vuc||"").split("(")[0])}</span></td>
-        <td style="font-size:12.5px">${esc(a.hinh_thuc)||"–"}</td>
+        <td class="lvcell"><span class="tag">${esc((a.linh_vuc||"").split("(")[0])}</span></td>
+        <td class="htcell" style="font-size:12.5px">${esc(a.hinh_thuc)||"–"}</td>
         ${ACT_COLS.map(c=>`<td style="text-align:center;font-variant-numeric:tabular-nums">${a[c.k]?fmt(a[c.k]):"–"}</td>`).join("")}
         <td style="font-size:12.5px;min-width:280px;white-space:normal;line-height:1.4">${esc(a.ket_qua)||'<span style="color:var(--muted)">–</span>'}</td>
         <td>${a.minh_chung?mcCell(a.minh_chung):'<span style="color:var(--muted)">–</span>'}</td>
@@ -3809,7 +3885,7 @@ function viewThongKe(){
     const note=document.getElementById("chartNote");
     if(typeof Chart==="undefined"){ if(note){note.innerHTML='⚠ Chưa tải được thư viện biểu đồ (cần Internet lần đầu). Số liệu bảng phía trên vẫn đầy đủ.';} return; }
     const PALETTE=["#0A5CA8","#DC2626","#059669","#D97706","#7C3AED","#0891B2","#DB2777","#65A30D","#9333EA"];
-    const mkChart=(id,cfg)=>{const cv=document.getElementById(id); if(!cv) return; const old=Chart.getChart(cv); if(old) old.destroy(); return new Chart(cv,cfg);};
+    const mkChart=(id,cfg)=>{const cv=document.getElementById(id); if(!cv||!window.Chart) return; applyChartTheme(); const old=Chart.getChart(cv); if(old) old.destroy(); return new Chart(cv,cfg);};
     try{
       // Số hoạt động theo chi đoàn (toàn Đoàn — mọi tài khoản xem được, đã loại trùng theo phạm vi từng đơn vị)
       {
