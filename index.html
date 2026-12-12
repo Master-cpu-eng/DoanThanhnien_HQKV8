@@ -3834,9 +3834,16 @@ function viewThongKe(){
     tr.innerHTML=`<td><b>${esc(r.dv)}</b>${r.dv===u.don_vi?' <span style="font-size:10px;font-weight:800;color:var(--red)">(đơn vị bạn)</span>':''}</td>${cellN(r.soDV)}${cellN(r.dang)}${cellN(r.nu)}<td class="num">${fmt(r.soHD)}</td>${cellN(r.soTre)}${cellN(r.muc)}`;
     tbody.appendChild(tr);
   });
+  // Hoạt động do chính Đoàn Chi cục tổ chức: hiện thành một dòng riêng để TỔNG CỘNG khớp số "toàn Đoàn" ở Tổng quan (sửa S5, 12/12/2026)
+  const hdDoanCC=aggFrom(periodRows("Cả năm","luyke",a=>a.don_vi===ADMIN_UNIT)).count;
+  if(hdDoanCC>0){
+    const tr=el("tr");
+    tr.innerHTML=`<td><b>${esc(ADMIN_UNIT)}</b> <span style="font-size:11px;color:var(--muted)">(hoạt động tổ chức chung)</span></td>${cellN(null)}${cellN(null)}${cellN(null)}<td class="num">${fmt(hdDoanCC)}</td>${cellN(null)}${cellN(null)}`;
+    tbody.appendChild(tr);
+  }
   if(seeAll()){
     const tr=el("tr");tr.style.cssText="font-weight:800;background:var(--hover)";
-    tr.innerHTML=`<td>TỔNG CỘNG</td><td class="num">${fmt(tot.soDV)}</td><td class="num">${fmt(tot.dang)}</td><td class="num">${fmt(tot.nu)}</td><td class="num" title="Chương trình phối hợp giữa nhiều chi đoàn chỉ tính 1 lần nên tổng có thể nhỏ hơn tổng từng dòng">${fmt(tot.soHD)}</td><td class="num">${fmt(tot.soTre)}</td><td class="num">${fmt(tot.muc)}</td>`;
+    tr.innerHTML=`<td>TỔNG CỘNG</td><td class="num">${fmt(tot.soDV)}</td><td class="num">${fmt(tot.dang)}</td><td class="num">${fmt(tot.nu)}</td><td class="num" title="Toàn Đoàn, gồm cả hoạt động do Đoàn Chi cục tổ chức; chương trình phối hợp nhiều đơn vị chỉ tính 1 lần nên tổng có thể nhỏ hơn tổng từng dòng">${fmt(hdToanDoan)}</td><td class="num">${fmt(tot.soTre)}</td><td class="num">${fmt(tot.muc)}</td>`;
     tbody.appendChild(tr);
   }
   t.appendChild(tbody);scroll.appendChild(t);card.appendChild(scroll);box.appendChild(card);
